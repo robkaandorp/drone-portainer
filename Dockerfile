@@ -1,14 +1,13 @@
-FROM node:24-alpine AS builder
+FROM node:26-alpine AS builder
 COPY . /app
 WORKDIR /app
 RUN rm -rf ./dist
-RUN npm install --global corepack@latest
-RUN corepack enable pnpm
+RUN npm install --global pnpm@latest
 RUN pnpm ci
 RUN pnpm run build
 RUN pnpm prune --prod
 
-FROM node:24-alpine AS dist
+FROM node:26-alpine AS dist
 COPY --from=builder /app/dist /app/dist
 COPY --from=builder /app/node_modules /app/node_modules
 CMD [ "node", "/app/dist/index.js" ]

@@ -8,8 +8,9 @@
 
 | Version       | Remark                                                                                                                        |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| v1.0.0        | First tagged GitHub release. Semantic versioning, axios security update (1.20.0), Node.js 24 LTS base image. |
-| v2.16 / v2.16.N | Previous Portainer-version-based tags; no longer updated.                                                                    |
+| v1.1.0        | Update npm packages, upgrade to Node.js 26 LTS base image.                                                                    |
+| v1.0.0        | First tagged GitHub release. Semantic versioning, axios security update (1.20.0), Node.js 24 LTS base image.                  |
+| v2.16 / v2.16.N | Previous Portainer-version-based tags; no longer updated.                                                                   |
 
 See [CHANGELOG.md](CHANGELOG.md) for release details.
 

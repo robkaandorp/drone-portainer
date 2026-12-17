@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-17
+
+- Upgraded to Node v26 LTS. Updates to npm packages.
+
 ## [1.0.0] - 2026-10-23
 
 ### Security
