@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+- Replaced `axios` with Node.js native `fetch`, removing all runtime npm dependencies.
+
+### Fixed
+- Checked the actual response status on `/endpoints` and `/registries` requests instead of reusing the `/auth` response status.
+- Encoded the `filters` query parameter on `GET /stacks` as JSON (`{"SwarmID":"..."}`) as expected by the Portainer API.
+
 ## [1.1.0] - 2026-12-17
 
 - Upgraded to Node v26 LTS. Updates to npm packages.

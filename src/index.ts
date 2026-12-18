@@ -1,6 +1,4 @@
 import fs from 'fs';
-import https from 'https';
-import Axios from 'axios';
 
 const portainerUrl      = process.env.PLUGIN_PORTAINER_URL;
 const portainerUsername = process.env.PLUGIN_PORTAINER_USERNAME;
@@ -29,44 +27,116 @@ if (!dockerComposeFile || dockerComposeFile === '') {
 
 const imageName = `${registry}/${image}`;
 
+if (!portainerUrl) {
+    console.error("PLUGIN_PORTAINER_URL is not set");
+    process.exit(1);
+}
+
 if (portainerAllowSelfSigned) {
     process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
     console.warn("WARNING: TLS certificate verification is disabled for Portainer requests.");
 }
 
-const axios = Axios.create({
-    baseURL: `${portainerUrl}/api`,
-    validateStatus: function(status) {
-        return status < 5000;
-    },
-    httpsAgent: portainerAllowSelfSigned ? new https.Agent({ rejectUnauthorized: false }) : undefined
-});
+const apiBaseUrl = `${portainerUrl.replace(/\/+$/, "")}/api`;
+let bearerToken: string | undefined;
+
+interface ApiRequestOptions {
+    headers?: Record<string, string>;
+    params?: Record<string, string | number | boolean | undefined>;
+    body?: unknown;
+}
+
+interface ApiResponse<T = any> {
+    status: number;
+    statusText: string;
+    data: T;
+}
+
+async function apiRequest<T = any>(
+    method: "GET" | "POST" | "PUT",
+    path: string,
+    options: ApiRequestOptions = {}
+): Promise<ApiResponse<T>> {
+    const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+    let url = `${apiBaseUrl}${normalizedPath}`;
+
+    if (options.params) {
+        const searchParams = new URLSearchParams();
+        for (const [key, value] of Object.entries(options.params)) {
+            if (value !== undefined) {
+                searchParams.append(key, String(value));
+            }
+        }
+        const queryString = searchParams.toString();
+        if (queryString) {
+            url += (url.includes("?") ? "&" : "?") + queryString;
+        }
+    }
+
+    const headers: Record<string, string> = {
+        Accept: "application/json, text/plain, */*",
+        ...options.headers,
+    };
+
+    if (bearerToken) {
+        headers["Authorization"] = `Bearer ${bearerToken}`;
+    }
+
+    let body: string | undefined;
+    if (options.body !== undefined) {
+        headers["Content-Type"] = "application/json";
+        body = JSON.stringify(options.body);
+    }
+
+    const response = await fetch(url, {
+        method,
+        headers,
+        body,
+    });
+
+    const text = await response.text();
+    let data: unknown = text;
+    if (text.length > 0) {
+        try {
+            data = JSON.parse(text);
+        } catch {
+            // Keep raw text (e.g. NDJSON streams from Docker image pull or plain-text errors)
+        }
+    }
+
+    return {
+        status: response.status,
+        statusText: response.statusText,
+        data: data as T,
+    };
+}
 
 (async function() {
 
     // Authenticate with portainer and set the bearer token
-    let response = await axios.post("/auth", { Username: portainerUsername, Password: portainerPassword });
+    const authResponse = await apiRequest<{ jwt: string }>("POST", "/auth", {
+        body: { Username: portainerUsername, Password: portainerPassword }
+    });
 
-    if (response.status !== 200) {
+    if (authResponse.status !== 200) {
         console.error("Login failed");
-        console.error(response);
+        console.error(authResponse);
         process.exit(1);
     }
 
-    const bearerToken = response.data.jwt as string;
-    axios.defaults.headers.common['Authorization'] = "Bearer " + bearerToken;
+    bearerToken = authResponse.data.jwt;
 
-    const endpointsReponse = await axios.get("/endpoints");
+    const endpointsResponse = await apiRequest<{ Id: number; Name: string }[]>("GET", "/endpoints");
 
-    if (response.status !== 200) {
+    if (endpointsResponse.status !== 200) {
         console.error("Get endpoints failed");
-        console.error(response);
+        console.error(endpointsResponse);
         process.exit(1);
     }
 
 
     // Find the endpoint id
-    const localEp = endpointsReponse.data.find((ep: { Id: number, Name: string }) => ep.Name === endpoint);
+    const localEp = endpointsResponse.data.find(ep => ep.Name === endpoint);
 
     if (!localEp){
         console.error(`Endpoint ${endpoint} not found`);
@@ -75,15 +145,15 @@ const axios = Axios.create({
 
 
     // Check if the private registry is registered with portainer
-    const registriesResponse = await axios.get("/registries");
+    const registriesResponse = await apiRequest<{ Id: number; URL: string }[]>("GET", "/registries");
 
-    if (response.status !== 200) {
+    if (registriesResponse.status !== 200) {
         console.error("Get registries failed");
-        console.error(response);
+        console.error(registriesResponse);
         process.exit(1);
     }
 
-    const registryFromList = registriesResponse.data.find((reg: { Id: number, URL: string }) => reg.URL === registry);
+    const registryFromList = registriesResponse.data.find(reg => reg.URL === registry);
 
     if (!registryFromList) {
         console.error("Registry not configured in portainer");
@@ -96,11 +166,11 @@ const axios = Axios.create({
     const xRegistryAuthStr = Buffer.from(JSON.stringify(xRegistryAuth)).toString("base64");
 
     // Pull the image
-    const imageResponse = await axios.post(`/endpoints/${localEp.Id}/docker/images/create`, { }, 
-        {
-            headers: { "X-Registry-Auth": xRegistryAuthStr },
-            params: { fromImage: imageName, tag: imageTag }
-        });
+    const imageResponse = await apiRequest("POST", `/endpoints/${localEp.Id}/docker/images/create`, {
+        headers: { "X-Registry-Auth": xRegistryAuthStr },
+        params: { fromImage: imageName, tag: imageTag },
+        body: {}
+    });
 
     if (imageResponse.status !== 200){
         console.error("Could not pull image");
@@ -109,11 +179,11 @@ const axios = Axios.create({
     }
 
 
-    let stackOptions = {};
+    let stackParams: Record<string, string> | undefined;
     let swarmId = "";
     if (!standalone) {
         // Find the swarm id
-        const swarmResponse = await axios.get(`/endpoints/${localEp.Id}/docker/swarm`);
+        const swarmResponse = await apiRequest<{ ID: string }>("GET", `/endpoints/${localEp.Id}/docker/swarm`);
 
         if (swarmResponse.status !== 200) {
             console.error("Could not get swarm id");
@@ -124,13 +194,15 @@ const axios = Axios.create({
         swarmId = swarmResponse.data.ID;
 
         console.log(`Swarm id: ${swarmId}`);
-        stackOptions = {
-            params: { filters: { SwarmID: swarmId } }
+        stackParams = {
+            filters: JSON.stringify({ SwarmID: swarmId })
         };
     }
 
     // Find the stack to update
-    const stacksResponse = await axios.get("/stacks", stackOptions);
+    const stacksResponse = await apiRequest<{ Id: number; Name: string }[]>("GET", "/stacks", {
+        params: stackParams
+    });
 
     if (stacksResponse.status !== 200) {
         console.error("Could not get list of stacks");
@@ -139,11 +211,11 @@ const axios = Axios.create({
     }
 
     // Update the stack
-    const stackToUpdate = stacksResponse.data.find((stack: { Id: Number, Name: string }) => stack.Name === stackName);
+    const stackToUpdate = stacksResponse.data.find(stack => stack.Name === stackName);
 
     // Read docker-compose.yml
     let composeFile: Buffer;
-    
+
     try {
         composeFile = fs.readFileSync(dockerComposeFile);
     } catch (e) {
@@ -152,7 +224,7 @@ const axios = Axios.create({
         process.exit(1);
     }
 
-    let composeEnvArray = [
+    const composeEnvArray = [
         { "name": "imageTag", "value": `${imageTag}` },
         { "name": "imageName", "value": `${imageName}:${imageTag}` },
         { "name": "stackName", "value": stackName }
@@ -166,7 +238,13 @@ const axios = Axios.create({
         console.log(`Creating stack ${stackName}`);
         let operationType = 2;
 
-        let stackCreateOptions = {
+        let stackCreateOptions: {
+            Name: string | undefined;
+            StackFileContent: string;
+            Env: { name: string; value: string | undefined }[];
+            Prune: boolean;
+            SwarmID?: string;
+        } = {
             Name: stackName,
             StackFileContent: composeFile.toString(),
             Env: composeEnvArray,
@@ -175,11 +253,18 @@ const axios = Axios.create({
 
         if (!standalone) {
             operationType = 1;
-            const swarmOptions = {SwarmID: swarmId};
-            stackCreateOptions = {...stackCreateOptions, ...swarmOptions};
+            const swarmOptions = { SwarmID: swarmId };
+            stackCreateOptions = { ...stackCreateOptions, ...swarmOptions };
         }
 
-        const stackCreateResponse = await axios.post(`/stacks?type=${operationType}&method=string&endpointId=${localEp.Id}`, stackCreateOptions);
+        const stackCreateResponse = await apiRequest("POST", "/stacks", {
+            params: {
+                type: operationType,
+                method: "string",
+                endpointId: localEp.Id
+            },
+            body: stackCreateOptions
+        });
 
         if (stackCreateResponse.status !== 200) {
             console.error("Could not create stack");
@@ -189,14 +274,16 @@ const axios = Axios.create({
     } else {
         console.log(`Updating stack ${stackToUpdate.Id} - ${stackToUpdate.Name}`);
 
-        const stackUpdateResponse = await axios.put(`/stacks/${stackToUpdate.Id}?endpointId=${localEp.Id}`,
-            {
+        const stackUpdateResponse = await apiRequest("PUT", `/stacks/${stackToUpdate.Id}`, {
+            params: { endpointId: localEp.Id },
+            body: {
                 id: stackToUpdate.Id,
                 StackFileContent: composeFile.toString(),
                 Env: composeEnvArray,
                 Prune: true,
                 PullImage: !!forcePull,
-            });
+            }
+        });
 
         if (stackUpdateResponse.status !== 200) {
             console.error("Could not update stack");
