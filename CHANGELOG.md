@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-18
+
 ### Changed
 - Replaced `axios` with Node.js native `fetch`, removing all runtime npm dependencies.
 
@@ -37,5 +39,7 @@ Plugin behaviour is unchanged from v2.16.27, including opt-in self-signed certif
 
 Releases before 1.0.0 were published only as `v2.16.N` Docker tags, without a changelog.
 
-[Unreleased]: https://github.com/robkaandorp/drone-portainer/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/robkaandorp/drone-portainer/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/robkaandorp/drone-portainer/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/robkaandorp/drone-portainer/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/robkaandorp/drone-portainer/releases/tag/v1.0.0
